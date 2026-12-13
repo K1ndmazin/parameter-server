@@ -5,24 +5,36 @@
 #include <mutex>
 #include <thread>
 
+struct DataPoint {
+    std::vector<float> features;
+    float y;
+};
 struct Worker {
     std::vector<float> snapshot_weights;
-    std::vector<std::pair<float, float>> batch;
-    std::vector<float> calculate_gradient(){
-        float grad_w = 0;
-        float grad_b = 0;
-        float w = snapshot_weights[0];
-        float b = snapshot_weights[1];
-        for ( size_t i = 0; i <batch.size(); ++i){
-            float error = w * batch[i].first + b - batch[i].second;
-            grad_w += 2 *error * batch[i].first;
-            grad_b += 2 * error; 
+    std::vector<DataPoint> batch;
+    std::vector<float> calculate_gradient() const {
+    std::vector<float> gradient_vector(snapshot_weights.size());
+            for ( const auto& point : batch){
+                float prediction = snapshot_weights[snapshot_weights.size() - 1];
+            for (size_t j = 0; j < point.features.size(); ++j) {
+                prediction += snapshot_weights[j] * point.features[j];
+                
+                }
+                float error = prediction - point.y;
+            for (size_t i =0; i < point.features.size(); ++i){
+                gradient_vector[i] += 2 * error * point.features[i];
+                
+                }
+            gradient_vector[snapshot_weights.size()-1] += 2 * error;
         }
-        grad_w = grad_w / batch.size();
-        grad_b = grad_b/ batch.size();
-        return {grad_w, grad_b};
+            for ( auto& entry : gradient_vector){
+                entry = entry / batch.size();
+        }
+        return gradient_vector;
+
     }
 };
+
 class server { 
     private:
     std::vector<float> global_weights;
@@ -46,29 +58,51 @@ bool push(const std::vector<float>& new_gradients){
         return false;
     }
 };
-std::vector<std::pair<float, float>> make_data(size_t n, unsigned seed = 42) {
-    std::mt19937 engine(seed);
-    std::uniform_real_distribution<float> x_dist(-10.0f, 10.0f);
-    std::normal_distribution<float> noise(0.0f, 1.0f);
 
-    std::vector<std::pair<float, float>> data;
+
+std::vector<float> make_true_weights(size_t num_features, unsigned seed = 7) {
+    std::mt19937 engine(seed);
+    std::uniform_real_distribution<float> w_dist(-5.0f, 5.0f);
+
+    std::vector<float> weights(num_features + 1);
+    for (auto& w : weights) {
+        w = w_dist(engine);
+    }
+    return weights;
+}
+std::vector<DataPoint> make_data(const std::vector<float>& true_weights, size_t n, unsigned seed) {
+    std::mt19937 engine(seed);
+    std::uniform_real_distribution<float> x_dist(-1.0f, 1.0f);
+    std::normal_distribution<float> noise(0.0f, 0.1f);
+
+    size_t num_features = true_weights.size() - 1;
+    float b = true_weights[num_features];
+
+    std::vector<DataPoint> data;
     data.reserve(n);
     for (size_t i = 0; i < n; ++i) {
-        float x = x_dist(engine);
-        float y = 3.0f * x + 2.0f + noise(engine);
-        data.push_back({x, y});
+        DataPoint p;
+        p.features.resize(num_features);
+        float y = b;
+        for (size_t j = 0; j < num_features; ++j) {
+            p.features[j] = x_dist(engine);
+            y += true_weights[j] * p.features[j];
+        }
+        p.y = y + noise(engine);
+        data.push_back(std::move(p));
     }
     return data;
 }
 
-
-int main(){
-    server first_server{{0.0f, 0.0f}};
+int main(){ 
     std::vector<Worker> workers(4); 
     int i=0;
-    
+    const size_t num_features =3;
+    std::vector<float> true_weights = make_true_weights(num_features);
+    std::vector<float> starting_weights(num_features + 1, 0.0f);
+    server first_server{std::move(starting_weights)};
     for ( auto& worker : workers){
-        worker.batch = make_data(100, i);
+        worker.batch = make_data(true_weights, 100, i);
         ++i;
     }
     std::vector<std::thread> threads;
@@ -86,6 +120,8 @@ int main(){
     thread.join();   
     }
     std::vector<float> final_snapshot = first_server.pull();
-    std:: cout << "W: " << final_snapshot[0] << " B: " << final_snapshot[1] << "\n";
+    for (size_t index = 0; index < final_snapshot.size(); ++index){
+        std::cout << final_snapshot[index] << " learned, true: " << true_weights[index] << '\n'; 
+    }
     return 0;
-};
+}
