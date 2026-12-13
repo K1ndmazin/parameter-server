@@ -4,7 +4,7 @@
 #include <random>
 #include <mutex>
 #include <thread>
-
+#include <cmath>
 struct DataPoint {
     std::vector<float> features;
     float y;
@@ -96,13 +96,14 @@ std::vector<DataPoint> make_data(const std::vector<float>& true_weights, size_t 
 
 int main(){ 
     std::vector<Worker> workers(4); 
+    int point_per_worker = 3000;
     int i=0;
-    const size_t num_features =3;
+    const size_t num_features =1000;
     std::vector<float> true_weights = make_true_weights(num_features);
     std::vector<float> starting_weights(num_features + 1, 0.0f);
     server first_server{std::move(starting_weights)};
     for ( auto& worker : workers){
-        worker.batch = make_data(true_weights, 100, i);
+        worker.batch = make_data(true_weights, point_per_worker, i);
         ++i;
     }
     std::vector<std::thread> threads;
@@ -120,8 +121,13 @@ int main(){
     thread.join();   
     }
     std::vector<float> final_snapshot = first_server.pull();
+    float max_error =0;
     for (size_t index = 0; index < final_snapshot.size(); ++index){
-        std::cout << final_snapshot[index] << " learned, true: " << true_weights[index] << '\n'; 
+        float error = std::abs(final_snapshot[index] - true_weights[index]);
+        if (error > max_error){
+            max_error = error;
+        }
     }
+    std::cout << "max error:" <<  max_error << "\n";
     return 0;
 }
