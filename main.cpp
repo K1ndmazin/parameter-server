@@ -40,7 +40,6 @@ class server {
     private:
     std::vector<float> global_weights;
     mutable std::mutex mtx_;
-    float lr = 0.01f;
     public:
     std::vector<float> pull()const {
         std::lock_guard<std::mutex> lock(mtx_);
@@ -51,6 +50,7 @@ class server {
 bool push(const std::vector<float>& new_gradients){
         std::lock_guard<std::mutex> lock(mtx_);
         if (global_weights.size() == new_gradients.size()){
+            const float lr = 0.01f;
             for (size_t index = 0; index < new_gradients.size(); ++index){
                 global_weights[index] = global_weights[index] - (lr * new_gradients[index]);
               }
