@@ -5,6 +5,7 @@
 #include <mutex>
 #include <thread>
 #include <cmath>
+#include <atomic>
 struct DataPoint {
     std::vector<float> features;
     float y;
@@ -58,7 +59,33 @@ bool push(const std::vector<float>& new_gradients){
         return false;
     }
 };
+class AtomicServer { 
+    private:
+    std::vector<float> global_weights;
+    mutable std::mutex mtx_;
+    float lr = 0.01f;
+    public:
+    std::vector<float> pull() {
+        std::vector<float> result;
+        result.reserve(global_weights.size());
+        for (size_t i =0; i < global_weights.size(); ++i){
+           result.push_back(std::atomic_ref<float> (global_weights[i]).load(std::memory_order_relaxed));
+        }
+        return result;
+    }
+    explicit AtomicServer(std::vector<float> initial_weights) : global_weights{std::move(initial_weights)} {}
 
+bool push(const std::vector<float>& new_gradients){
+        if (global_weights.size() == new_gradients.size()){
+            for (size_t index = 0; index < new_gradients.size(); ++index){
+                std::atomic_ref<float> atomic_weight(global_weights[index]);
+                atomic_weight.fetch_sub(lr * new_gradients[index], std::memory_order_relaxed);
+              }
+              return true;
+        }
+        return false;
+    }
+};
 
 std::vector<float> make_true_weights(size_t num_features, unsigned seed = 7) {
     std::mt19937 engine(seed);
@@ -95,21 +122,26 @@ std::vector<DataPoint> make_data(const std::vector<float>& true_weights, size_t 
 }
 
 int main(){ 
-    std::vector<Worker> workers(4); 
-    int point_per_worker = 3000;
+    const int amount_of_workers = 16;
+    const int total_rounds = 100000;
+    const int total_pushes = amount_of_workers * total_rounds;
+    std::vector<Worker> workers(amount_of_workers); 
+    const size_t point_per_worker = 20;
     int i=0;
-    const size_t num_features =1000;
+    const size_t num_features =100;
     std::vector<float> true_weights = make_true_weights(num_features);
     std::vector<float> starting_weights(num_features + 1, 0.0f);
     server first_server{std::move(starting_weights)};
+   
     for ( auto& worker : workers){
         worker.batch = make_data(true_weights, point_per_worker, i);
         ++i;
     }
     std::vector<std::thread> threads;
+    auto start = std::chrono::steady_clock::now();
     for (size_t worker_idx=0; worker_idx < workers.size(); ++worker_idx){
-        threads.emplace_back([&workers, worker_idx, &first_server]() {
-        for (int i = 0; i< 1000; ++i){
+        threads.emplace_back([&workers, worker_idx,total_rounds, &first_server]() {
+        for (int i = 0; i< total_rounds; ++i){
             workers[worker_idx].snapshot_weights = first_server.pull();
             first_server.push(workers[worker_idx].calculate_gradient());
             
@@ -120,6 +152,9 @@ int main(){
     for (auto& thread :threads){
     thread.join();   
     }
+    auto end = std::chrono::steady_clock::now();
+    std::chrono::duration<double> seconds = end - start;
+    double pushes_per_sec = total_pushes / seconds.count();
     std::vector<float> final_snapshot = first_server.pull();
     float max_error =0;
     for (size_t index = 0; index < final_snapshot.size(); ++index){
@@ -128,6 +163,6 @@ int main(){
             max_error = error;
         }
     }
-    std::cout << "max error:" <<  max_error << "\n";
+    std::cout << "max error:" <<  max_error << "\n" << "pushes_per_second:" << pushes_per_sec << "\n" << "seconds:" << seconds.count() << "\n";
     return 0;
 }
